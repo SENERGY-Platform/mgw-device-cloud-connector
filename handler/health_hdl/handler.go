@@ -61,6 +61,7 @@ type Handler struct {
 	checkInterval     time.Duration
 	heartbeatInterval time.Duration
 	runningTimeout    time.Duration
+	disconnects       *DisconnectCounter
 	now               func() time.Time
 	warnf             func(format string, args ...any)
 	last              *published
@@ -70,9 +71,9 @@ type Handler struct {
 	wg                sync.WaitGroup
 }
 
-// New creates the reporter. coreUrl is the core-manager's health route; coreDeprecatedUrl, if not empty, the route
+// New creates the reporter. disconnects counts the cloud connection losses for the report and may be nil. coreUrl is the core-manager's health route; coreDeprecatedUrl, if not empty, the route
 // of installers before v0.40.0, asked when coreUrl answers 404 or 403.
-func New(httpClient httpClient, mmBaseUrl, coreUrl, coreDeprecatedUrl string, publishFunc func(topic string, data []byte) error, checkInterval, heartbeatInterval, updateRunningTimeout time.Duration) (*Handler, error) {
+func New(httpClient httpClient, mmBaseUrl, coreUrl, coreDeprecatedUrl string, publishFunc func(topic string, data []byte) error, checkInterval, heartbeatInterval, updateRunningTimeout time.Duration, disconnects *DisconnectCounter) (*Handler, error) {
 	if checkInterval <= 0 || heartbeatInterval <= 0 || updateRunningTimeout <= 0 {
 		return nil, fmt.Errorf("invalid intervals: check %s, heartbeat %s, update running timeout %s", checkInterval, heartbeatInterval, updateRunningTimeout)
 	}
@@ -86,6 +87,7 @@ func New(httpClient httpClient, mmBaseUrl, coreUrl, coreDeprecatedUrl string, pu
 		checkInterval:     checkInterval,
 		heartbeatInterval: heartbeatInterval,
 		runningTimeout:    updateRunningTimeout,
+		disconnects:       disconnects,
 		now:               time.Now,
 		warnf:             func(format string, args ...any) { util.Logger.Warningf(format, args...) },
 		ctx:               ctx,
@@ -144,6 +146,8 @@ func (h *Handler) check(ctx context.Context) {
 
 		AutoUpdate:      autoUpdateRaw,
 		AutoUpdateError: autoUpdateErr,
+
+		CloudConnection: &CloudConnection{LostLastHour: h.disconnects.LastHour()},
 	})
 	if err != nil {
 		util.Logger.Errorf("%s marshal report: %s", LogPrefix, err)

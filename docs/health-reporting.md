@@ -70,7 +70,8 @@ Topic `health` on the cloud broker:
   ],
   "module_versions_error": "",
   "auto_update": {"...": "module-manager response, verbatim"},
-  "auto_update_error": ""
+  "auto_update_error": "",
+  "cloud_connection": {"lost_last_hour": 3}
 }
 ```
 
@@ -82,6 +83,18 @@ and `module_versions_error` holds the reason.
 `auto_update` is the module-manager's auto-update status (settings and the
 outcome of the last run). If the read fails, it is `null` and
 `auto_update_error` holds the reason. The field is additive; `version` stays `1`.
+
+`cloud_connection.lost_last_hour` is the number of times the connection to the
+cloud broker was lost in the last hour, counted by the connector itself. It is
+not part of the change detection and travels with the regular reports. The
+field is additive; `version` stays `1`.
+
+A module reason carries the health check output of the module's first container
+that has one: `module <id>: unhealthy, 4 restarts, last error: ..., health check: <output>`,
+collapsed to one line. The module-manager reports it as `health_output` per
+container, older releases do not, and the reason then has no suffix. The output
+is not part of the change detection, and the raw `modules` body carries the
+field as received.
 
 The payload stays below 60 KiB: the raw `modules` body is dropped first, then
 `core`, then `auto_update`, then `module_versions`, each only if the report is still too large and

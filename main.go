@@ -157,6 +157,7 @@ func main() {
 	}
 
 	cloudMqttHdl := cloud_mqtt_hdl.New(config.CloudMqttClient.SubscribeQOSLevel)
+	cloudDisconnects := health_hdl.NewDisconnectCounter(nil)
 
 	cloudMqttClientOpt := mqtt.NewClientOptions()
 	cloudMqttClientOpt.SetConnectionAttemptHandler(func(_ *url.URL, tlsCfg *tls.Config) *tls.Config {
@@ -168,6 +169,7 @@ func main() {
 	})
 	cloudMqttClientOpt.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
 		util.Logger.Warningf("%s connection lost: %s", cloud_mqtt_hdl.LogPrefix, err)
+		cloudDisconnects.Add()
 		cloudMqttHdl.HandleOnDisconnect()
 	})
 	paho_mqtt.SetCloudClientOptions(cloudMqttClientOpt, networkID, config.CloudMqttClient)
@@ -299,6 +301,7 @@ func main() {
 			time.Duration(config.HealthReporter.CheckInterval),
 			time.Duration(config.HealthReporter.HeartbeatInterval),
 			time.Duration(config.HealthReporter.UpdateRunningTimeout),
+			cloudDisconnects,
 		)
 		if err != nil {
 			util.Logger.Errorf("%s disabled: %s", health_hdl.LogPrefix, err)

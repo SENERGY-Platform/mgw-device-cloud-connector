@@ -467,3 +467,52 @@ func TestModuleVersions(t *testing.T) {
 		t.Errorf("expected an empty non-nil list, got %#v", got)
 	}
 }
+
+func TestDeriveHealthOutput(t *testing.T) {
+	derive := func(containers ...containerInfo) ([]string, []string) {
+		_, reasons, keys := deriveHealth(&modulesInfo{Deployments: []deploymentInfo{{ModuleId: "m", Restarts: 2, LastError: "boom", Containers: containers}}}, false, nil, false, nil, time.Now(), time.Hour)
+		return reasons, keys
+	}
+	t.Run("suffix after restarts and last error", func(t *testing.T) {
+		reasons, keys := derive(containerInfo{Reference: "a", HealthOutput: "connection refused"})
+		if !reflect.DeepEqual(reasons, []string{"module m: unhealthy, 2 restarts, last error: boom, health check: connection refused"}) {
+			t.Errorf("unexpected reasons %q", reasons)
+		}
+		if !reflect.DeepEqual(keys, []string{"module m: unhealthy"}) {
+			t.Errorf("key must not carry the output: %q", keys)
+		}
+	})
+	t.Run("multi-line output collapses", func(t *testing.T) {
+		reasons, _ := derive(containerInfo{HealthOutput: "line one\n\n  line\ttwo \r\n"})
+		if !strings.HasSuffix(reasons[0], ", health check: line one line two") {
+			t.Errorf("unexpected reasons %q", reasons)
+		}
+	})
+	t.Run("first container with output", func(t *testing.T) {
+		reasons, _ := derive(containerInfo{Reference: "a"}, containerInfo{Reference: "b", HealthOutput: "second"}, containerInfo{Reference: "c", HealthOutput: "third"})
+		if !strings.HasSuffix(reasons[0], ", health check: second") {
+			t.Errorf("unexpected reasons %q", reasons)
+		}
+	})
+	t.Run("no output no suffix", func(t *testing.T) {
+		reasons, _ := derive(containerInfo{Reference: "a", HealthOutput: " \n"})
+		if strings.Contains(reasons[0], "health check") {
+			t.Errorf("unexpected suffix %q", reasons)
+		}
+	})
+	t.Run("truncation still applies", func(t *testing.T) {
+		reasons, _ := derive(containerInfo{HealthOutput: strings.Repeat("x", 500)})
+		if n := len([]rune(reasons[0])); n != 200 {
+			t.Errorf("expected 200 characters, got %d", n)
+		}
+	})
+	t.Run("parsed from module-manager json", func(t *testing.T) {
+		var m modulesInfo
+		if err := json.Unmarshal([]byte(`{"deployments":[{"module_id":"m","containers":[{"reference":"r","state":"running","health":"unhealthy","health_output":"x"}]}]}`), &m); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.Deployments[0].Containers[0]; got != (containerInfo{Reference: "r", State: "running", Health: "unhealthy", HealthOutput: "x"}) {
+			t.Errorf("unexpected container %+v", got)
+		}
+	})
+}

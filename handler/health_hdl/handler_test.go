@@ -133,6 +133,7 @@ type fixture struct {
 	pub    *publishRecorder
 	hdl    *Handler
 	clock  time.Time
+	disc   *DisconnectCounter
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -144,13 +145,14 @@ func newFixture(t *testing.T) *fixture {
 		pub:   &publishRecorder{},
 		clock: time.Date(2026, 10, 27, 14, 0, 0, 0, time.UTC),
 	}
+	f.disc = NewDisconnectCounter(func() time.Time { return f.clock })
 	f.mm.setPath(repoModulesPath, 200, repoModulesNone)
 	f.mm.setPath(autoUpdateTestPath, 200, autoUpdateOff)
 	mmSrv := httptest.NewServer(f.mm)
 	cmSrv := httptest.NewServer(f.cm)
 	t.Cleanup(mmSrv.Close)
 	t.Cleanup(cmSrv.Close)
-	hdl, err := New(http.DefaultClient, mmSrv.URL+"/module-manager/", cmSrv.URL+"/core-health", cmSrv.URL+"/core-manager/health", f.pub.publish, time.Minute, 5*time.Minute, time.Hour)
+	hdl, err := New(http.DefaultClient, mmSrv.URL+"/module-manager/", cmSrv.URL+"/core-health", cmSrv.URL+"/core-manager/health", f.pub.publish, time.Minute, 5*time.Minute, time.Hour, f.disc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,6 +397,33 @@ func TestCheckReport(t *testing.T) {
 			t.Errorf("reasons must be an empty array: %s", f.pub.data[0])
 		}
 	})
+	t.Run("cloud connection", func(t *testing.T) {
+		f := newFixture(t)
+		f.disc.Add()
+		f.disc.Add()
+		f.hdl.check(context.Background())
+		r := f.pub.lastReport(t)
+		if r.CloudConnection == nil || r.CloudConnection.LostLastHour != 2 {
+			t.Errorf("unexpected cloud connection %+v", r.CloudConnection)
+		}
+		if !strings.Contains(string(f.pub.data[0]), `"cloud_connection":{"lost_last_hour":2}`) {
+			t.Errorf("unexpected payload: %s", f.pub.data[0])
+		}
+		f.disc.Add()
+		f.tick(5 * time.Minute)
+		if n := f.pub.lastReport(t).CloudConnection.LostLastHour; n != 3 {
+			t.Errorf("heartbeat must carry the new count, got %d", n)
+		}
+	})
+	t.Run("cloud connection does not trigger a report", func(t *testing.T) {
+		f := newFixture(t)
+		f.hdl.check(context.Background())
+		f.disc.Add()
+		f.tick(time.Minute)
+		if f.pub.count() != 1 {
+			t.Errorf("a changed count alone must not publish, got %d reports", f.pub.count())
+		}
+	})
 	t.Run("module versions", func(t *testing.T) {
 		f := newFixture(t)
 		f.mm.setPath(repoModulesPath, 200, repoModulesOk)
@@ -442,8 +471,8 @@ func TestCheckReport(t *testing.T) {
 		if r.State != 1 || r.AutoUpdateError != "" || string(r.AutoUpdate) != autoUpdateOff {
 			t.Errorf("unexpected report %+v", r)
 		}
-		if !strings.HasSuffix(string(f.pub.data[0]), `,"auto_update_error":""}`) {
-			t.Errorf("auto_update must be appended after module_versions_error: %s", f.pub.data[0])
+		if !strings.Contains(string(f.pub.data[0]), `,"auto_update_error":"","cloud_connection":`) {
+			t.Errorf("auto_update must be appended after module_versions_error and before cloud_connection: %s", f.pub.data[0])
 		}
 	})
 	t.Run("auto-update failed module", func(t *testing.T) {
@@ -608,7 +637,7 @@ func TestPublishDecision(t *testing.T) {
 
 func TestNewRejectsInvalidIntervals(t *testing.T) {
 	for _, d := range [][3]time.Duration{{0, time.Minute, time.Minute}, {time.Minute, -1, time.Minute}, {time.Minute, time.Minute, 0}} {
-		if _, err := New(http.DefaultClient, "http://mm", "http://cm/core-health", "", nil, d[0], d[1], d[2]); err == nil {
+		if _, err := New(http.DefaultClient, "http://mm", "http://cm/core-health", "", nil, d[0], d[1], d[2], nil); err == nil {
 			t.Errorf("expected an error for intervals %v", d)
 		}
 	}

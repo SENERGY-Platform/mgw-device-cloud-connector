@@ -49,6 +49,15 @@ type deploymentInfo struct {
 	ModuleId  string `json:"module_id"`
 	Restarts  int    `json:"restarts"`
 	LastError string `json:"last_error"`
+	// Containers carry health_output only from a module-manager that reports it.
+	Containers []containerInfo `json:"containers"`
+}
+
+type containerInfo struct {
+	Reference    string `json:"reference"`
+	State        string `json:"state"`
+	Health       string `json:"health"`
+	HealthOutput string `json:"health_output"`
 }
 
 // coreInfo is the subset of the core-manager health response needed for the state.
@@ -129,6 +138,13 @@ type Report struct {
 
 	AutoUpdate      json.RawMessage `json:"auto_update"`
 	AutoUpdateError string          `json:"auto_update_error"`
+
+	CloudConnection *CloudConnection `json:"cloud_connection"`
+}
+
+// CloudConnection describes the gateway's connection to the cloud broker.
+type CloudConnection struct {
+	LostLastHour int `json:"lost_last_hour"`
 }
 
 // Reason priorities: the cap keeps update and core reasons, which name the cause, before per-module reasons.
@@ -170,6 +186,9 @@ func deriveHealth(modules *modulesInfo, modulesFailed bool, core *coreInfo, core
 			}
 			if d.LastError != "" {
 				text += ", last error: " + d.LastError
+			}
+			if out := firstHealthOutput(d.Containers); out != "" {
+				text += ", health check: " + out
 			}
 			reasons = append(reasons, reason{prio: reasonPrioModule, key: key, text: text})
 		}
@@ -223,6 +242,16 @@ func deriveHealth(modules *modulesInfo, modulesFailed bool, core *coreInfo, core
 	default:
 		return stateHealthy, []string{}, []string{}
 	}
+}
+
+// firstHealthOutput returns the health check output of the first container that has one, collapsed to one line.
+func firstHealthOutput(containers []containerInfo) string {
+	for _, c := range containers {
+		if out := strings.Join(strings.Fields(c.HealthOutput), " "); out != "" {
+			return out
+		}
+	}
+	return ""
 }
 
 // updateTimedOut reports whether a running update started longer ago than the timeout; an unparseable start never times out.
