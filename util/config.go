@@ -18,8 +18,6 @@ package util
 
 import (
 	"github.com/SENERGY-Platform/go-service-base/config-hdl"
-	sb_logger "github.com/SENERGY-Platform/go-service-base/logger"
-	envldr "github.com/y-du/go-env-loader"
 	"github.com/y-du/go-log-level/level"
 	"reflect"
 )
@@ -186,6 +184,12 @@ func NewConfig(path string) (*Config, error) {
 			UpdateRunningTimeout: 3600000000000, // 1h
 		},
 	}
-	err := config_hdl.Load(&cfg, nil, map[reflect.Type]envldr.Parser{reflect.TypeOf(level.Off): sb_logger.LevelParser}, nil, path)
+	err := config_hdl.Load(&cfg, nil, []config_hdl.EnvTypeParser{levelEnvTypeParser}, nil, path)
 	return &cfg, err
+}
+
+func levelEnvTypeParser() (reflect.Type, config_hdl.EnvParser) {
+	return reflect.TypeOf(level.Off), func(_ reflect.Type, val string, _ []string, _ map[string]string) (any, error) {
+		return level.Parse(val)
+	}
 }
